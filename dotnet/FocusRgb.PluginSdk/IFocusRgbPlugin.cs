@@ -9,7 +9,7 @@ namespace FocusRgb.PluginSdk
         Task LogAsync(string message, CancellationToken cancellationToken = default);
     }
 
-    /// <summary>Implements the stable methods in the FocusRGB 1.2 process-plugin contract.</summary>
+    /// <summary>Implements the stable methods in the FocusRGB 1.4 process-plugin contract.</summary>
     public interface IFocusRgbPlugin
     {
         void Connect(IPluginHost host)
@@ -33,6 +33,10 @@ namespace FocusRgb.PluginSdk
         Task<BindingReleaseResult> ReleaseBindingAsync(
             BindingReleaseParameters parameters,
             CancellationToken cancellationToken);
+
+        /// <summary>Deactivate external output when advertising plugin.deactivate in protocol 1.4.</summary>
+        Task<PluginDeactivateResult> DeactivateAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new PluginDeactivateResult { Outcome = "nothing-to-deactivate" });
 
         Task ShutdownAsync(CancellationToken cancellationToken);
     }

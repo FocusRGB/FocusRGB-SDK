@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace FocusRgb.Contracts
 {
-    /// <summary>Names the JSON-RPC methods in the stable 1.2 plugin protocol.</summary>
+    /// <summary>Names the JSON-RPC methods in the stable 1.4 plugin protocol.</summary>
     public static class PluginMethods
     {
         public const string Initialize = "initialize";
@@ -10,6 +10,7 @@ namespace FocusRgb.Contracts
         public const string CatalogList = "catalog/list";
         public const string BindingApply = "binding/apply";
         public const string BindingRelease = "binding/release";
+        public const string PluginDeactivate = "plugin/deactivate";
         public const string Shutdown = "shutdown";
         public const string StatusChanged = "status/changed";
         public const string Cancel = "$/cancel";
@@ -170,6 +171,14 @@ namespace FocusRgb.Contracts
     public sealed class BindingReleaseResult
     {
         public required string Outcome { get; init; }
+    }
+
+    /// <summary>Reports the result of plugin/deactivate without ending the plugin session.</summary>
+    public sealed class PluginDeactivateResult
+    {
+        /// <summary>One of deactivated, still-running, nothing-to-deactivate or unavailable.</summary>
+        public required string Outcome { get; init; }
+        public PluginReason? Reason { get; init; }
     }
 
     /// <summary>Identifies a request the host no longer waits for.</summary>
