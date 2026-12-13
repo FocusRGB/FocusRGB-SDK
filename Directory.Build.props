@@ -13,6 +13,8 @@
     <PathMap Condition="'$(ContinuousIntegrationBuild)' == 'true'">$(MSBuildThisFileDirectory)=/_/,$(ArtifactsPath)=/_/artifacts/</PathMap>
     <Version>0.1.0</Version>
     <Authors>Amin Javan</Authors>
+    <Company>Devantix</Company>
+    <Copyright>Copyright (c) 2026 Devantix</Copyright>
     <Product>FocusRGB</Product>
   </PropertyGroup>
 </Project>

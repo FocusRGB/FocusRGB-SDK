@@ -8,7 +8,7 @@
     <RootNamespace>FocusRgb.Plugin.Template</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="FocusRgb.PluginSdk" Version="1.0.0" />
+    <PackageReference Include="FocusRgb.PluginSdk" Version="1.4.0" />
     <None Update="focusrgb-plugin.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

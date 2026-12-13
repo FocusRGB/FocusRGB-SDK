@@ -3,7 +3,7 @@ using System.Text.Json;
 using FocusRgb.Contracts;
 using FocusRgb.PluginSdk;
 
-namespace FocusRgb.App.Tests
+namespace FocusRgb.PluginSdk.Tests
 {
     public sealed class PluginServerTests
     {
@@ -38,12 +38,14 @@ namespace FocusRgb.App.Tests
             Assert.Equal(-32700, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
         }
 
-        [Fact]
-        public async Task RunAsync_ReturnsCancelledError_WhenLiveRequestIsCancelled()
+        [Theory]
+        [InlineData("status/get")]
+        [InlineData("plugin/deactivate")]
+        public async Task RunAsync_ReturnsCancelledError_WhenLiveRequestIsCancelled(string method)
         {
             var responseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var flushFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var input = new CancelRaceReader(Task.CompletedTask, flushFinished.Task);
+            using var input = new CancelRaceReader(Task.CompletedTask, flushFinished.Task, method);
             using var output = new CompletionRaceWriter(responseStarted, flushFinished);
 
             await PluginServer.RunAsync(
@@ -71,12 +73,38 @@ namespace FocusRgb.App.Tests
             Assert.True(response.RootElement.TryGetProperty("result", out _));
         }
 
-        [Fact]
-        public async Task RunAsync_AddsSdkIdentityWithoutChangingPluginResult()
+        private static string InitializeRequest(string version) => JsonSerializer.Serialize(new
         {
-            var plugin = new InitializingPlugin();
-            using var input = new StringReader(
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"contractVersion\":\"1.0\",\"host\":{\"name\":\"test\",\"version\":\"1.0.0\"}}}");
+            jsonrpc = "2.0", id = 1, method = "initialize",
+            @params = new { contractVersion = version, host = new { name = "test", version = "1.0.0" } }
+        });
+
+        [Theory]
+        [InlineData("1.3", "1.4", -32602)]
+        [InlineData("1.4", "1.3", -32603)]
+        [InlineData("2.0", "1.4", -32602)]
+        public async Task RunAsync_RejectsInitialization_WhenVersionIsUnsupported(
+            string hostVersion, string pluginVersion, int error)
+        {
+            using var input = new StringReader(InitializeRequest(hostVersion));
+            using var output = new StringWriter();
+            await PluginServer.RunAsync(new InitializingPlugin(pluginVersion), input, output,
+                TextWriter.Null, TestContext.Current.CancellationToken);
+
+            using var response = JsonDocument.Parse(output.ToString());
+            Assert.Equal(error, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+        }
+
+        [Theory]
+        [InlineData("1.0", "1.0")]
+        [InlineData("1.1", "1.1")]
+        [InlineData("1.2", "1.2")]
+        [InlineData("1.4", "1.2")]
+        [InlineData("1.4", "1.4")]
+        public async Task RunAsync_AddsSdkIdentity_WhenVersionsAreSupported(string hostVersion, string pluginVersion)
+        {
+            var plugin = new InitializingPlugin(pluginVersion);
+            using var input = new StringReader(InitializeRequest(hostVersion));
             using var output = new StringWriter();
 
             await PluginServer.RunAsync(
@@ -106,7 +134,88 @@ namespace FocusRgb.App.Tests
             var sdk = actual.GetProperty("sdk");
             Assert.Equal("FocusRgb.PluginSdk", sdk.GetProperty("name").GetString());
             Assert.Equal("dotnet", sdk.GetProperty("language").GetString());
-            Assert.Matches("^[0-9]+\\.[0-9]+\\.[0-9]+$", sdk.GetProperty("version").GetString());
+            Assert.Equal("1.4.0", sdk.GetProperty("version").GetString());
+        }
+
+        [Fact]
+        public async Task RunAsync_RoundTripsGameCatalogMetadata()
+        {
+            using var input = new StringReader(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"catalog/list\",\"params\":{\"kind\":\"game\"}}");
+            using var output = new StringWriter();
+
+            await PluginServer.RunAsync(
+                new GameCatalogPlugin(), input, output, TextWriter.Null,
+                TestContext.Current.CancellationToken);
+
+            using var response = JsonDocument.Parse(output.ToString());
+            var result = response.RootElement.GetProperty("result");
+            Assert.Equal("supported", result.GetProperty("support").GetString());
+            var item = Assert.Single(result.GetProperty("items").EnumerateArray());
+            Assert.Equal("example-game", item.GetProperty("resourceId").GetString());
+            Assert.Equal("ExampleGame.exe", Assert.Single(
+                item.GetProperty("game").GetProperty("executables").EnumerateArray()).GetString());
+        }
+
+        [Theory]
+        [InlineData("deactivated")]
+        [InlineData("still-running")]
+        [InlineData("nothing-to-deactivate")]
+        [InlineData("unavailable")]
+        [InlineData(null)]
+        public async Task RunAsync_KeepsServing_WhenDeactivationCompletes(string? outcome)
+        {
+            IFocusRgbPlugin plugin = outcome is null ? new CompletingPlugin() : new DeactivatingPlugin(outcome);
+            using var input = new StringReader("""
+                {"jsonrpc":"2.0","id":1,"method":"plugin/deactivate","params":{}}
+                {"jsonrpc":"2.0","id":2,"method":"status/get","params":{}}
+                """);
+            using var output = new StringWriter();
+            await PluginServer.RunAsync(plugin, input, output, TextWriter.Null, TestContext.Current.CancellationToken);
+
+            var results = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
+                .ToDictionary(item => item.GetProperty("id").GetInt32(), item => item.GetProperty("result"));
+            Assert.Equal("available", results[2].GetProperty("availability").GetString());
+            Assert.Equal(outcome ?? "nothing-to-deactivate", results[1].GetProperty("outcome").GetString());
+            if (outcome == "still-running")
+            {
+                var reason = results[1].GetProperty("reason");
+                Assert.Equal("busy", reason.GetProperty("code").GetString());
+                Assert.Equal("Still busy.", reason.GetProperty("message").GetString());
+            }
+            else
+            {
+                Assert.False(results[1].TryGetProperty("reason", out _));
+            }
+        }
+
+        [Theory]
+        [InlineData("""{"jsonrpc":"2.0","id":1,"method":"plugin/deactivate"}""", -32602)]
+        [InlineData("""{"jsonrpc":"2.0","id":1,"method":"plugin/deactivate","params":{"x":1}}""", -32602)]
+        [InlineData("""{"jsonrpc":"2.0","id":1,"method":"plugin/deactivate","params":{}}""", -32603)]
+        public async Task RunAsync_ReturnsError_WhenDeactivationParametersOrOutcomeAreInvalid(string request, int code)
+        {
+            using var input = new StringReader(request);
+            using var output = new StringWriter();
+            await PluginServer.RunAsync(new DeactivatingPlugin("invalid"), input, output,
+                TextWriter.Null, TestContext.Current.CancellationToken);
+
+            using var response = JsonDocument.Parse(output.ToString());
+            Assert.Equal(code, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+        }
+
+        private sealed class DeactivatingPlugin(string outcome) : StubPlugin, IFocusRgbPlugin
+        {
+            public Task<PluginDeactivateResult> DeactivateAsync(CancellationToken cancellationToken) =>
+                Task.FromResult(new PluginDeactivateResult
+                {
+                    Outcome = outcome,
+                    Reason = outcome == "still-running" ? new PluginReason { Code = "busy", Message = "Still busy." } : null
+                });
+
+            public override Task<PluginStatusResult> GetStatusAsync(CancellationToken cancellationToken) =>
+                Task.FromResult(new PluginStatusResult { Availability = "available" });
         }
 
         private class StubPlugin : IFocusRgbPlugin
@@ -118,7 +227,7 @@ namespace FocusRgb.App.Tests
             public virtual Task<PluginStatusResult> GetStatusAsync(CancellationToken cancellationToken) =>
                 throw new NotSupportedException();
 
-            public Task<PluginCatalogResult> ListCatalogAsync(
+            public virtual Task<PluginCatalogResult> ListCatalogAsync(
                 CatalogListParameters parameters,
                 CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -133,8 +242,14 @@ namespace FocusRgb.App.Tests
             public Task ShutdownAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         }
 
-        private sealed class CancellablePlugin : StubPlugin
+        private sealed class CancellablePlugin : StubPlugin, IFocusRgbPlugin
         {
+            public async Task<PluginDeactivateResult> DeactivateAsync(CancellationToken cancellationToken)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new InvalidOperationException();
+            }
+
             public override async Task<PluginStatusResult> GetStatusAsync(CancellationToken cancellationToken)
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
@@ -148,18 +263,18 @@ namespace FocusRgb.App.Tests
                 Task.FromResult(new PluginStatusResult { Availability = "available" });
         }
 
-        private sealed class InitializingPlugin : StubPlugin
+        private sealed class InitializingPlugin(string version = "1.2") : StubPlugin
         {
             public InitializeResult Result { get; } = new()
             {
                 PluginId = "example-plugin",
                 PluginVersion = "2.3.4",
-                ContractVersion = "1.0",
+                ContractVersion = version,
                 Capabilities =
                 [
                     new PluginCapability
                     {
-                        Id = "example-capability",
+                        Id = version == "1.4" ? "plugin.deactivate" : "example-capability",
                         Support = "supported"
                     }
                 ]
@@ -170,7 +285,35 @@ namespace FocusRgb.App.Tests
                 CancellationToken cancellationToken) => Task.FromResult(Result);
         }
 
-        private sealed class CancelRaceReader(Task cancelAfter, Task finishAfter) : TextReader
+        private sealed class GameCatalogPlugin : StubPlugin
+        {
+            public override Task<PluginCatalogResult> ListCatalogAsync(
+                CatalogListParameters parameters,
+                CancellationToken cancellationToken)
+            {
+                Assert.Equal("game", parameters.Kind);
+                return Task.FromResult(new PluginCatalogResult
+                {
+                    Support = "supported",
+                    Items =
+                    [
+                        new PluginCatalogItem
+                        {
+                            ResourceId = "example-game",
+                            DisplayName = "Example Game",
+                            Available = true,
+                            Game = new PluginGameCatalogMetadata
+                            {
+                                Executables = ["ExampleGame.exe"]
+                            }
+                        }
+                    ]
+                });
+            }
+        }
+
+        private sealed class CancelRaceReader(
+            Task cancelAfter, Task finishAfter, string method = "status/get") : TextReader
         {
             private int _line;
 
@@ -179,7 +322,7 @@ namespace FocusRgb.App.Tests
                 switch (_line++)
                 {
                     case 0:
-                        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"status/get\",\"params\":{}}";
+                        return $$$"""{"jsonrpc":"2.0","id":1,"method":"{{{method}}}","params":{}}""";
                     case 1:
                         await cancelAfter.WaitAsync(cancellationToken);
                         return "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancel\",\"params\":{\"id\":1}}";
