@@ -86,7 +86,9 @@ namespace FocusRgb.PluginSdk
 
                         var parameters = root.TryGetProperty("params", out var value)
                             ? value.Clone()
-                            : JsonSerializer.SerializeToElement(new { }, PluginJson.Options);
+                            : method == PluginMethods.PluginDeactivate
+                                ? default
+                                : JsonSerializer.SerializeToElement(new { }, PluginJson.Options);
                         var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                         pending[id] = requestCancellation;
                         var task = HandleRequestAsync(
@@ -166,6 +168,8 @@ namespace FocusRgb.PluginSdk
                         Deserialize<BindingApplyParameters>(parameters), requestCancellationToken).ConfigureAwait(false),
                     PluginMethods.BindingRelease => await plugin.ReleaseBindingAsync(
                         Deserialize<BindingReleaseParameters>(parameters), requestCancellationToken).ConfigureAwait(false),
+                    PluginMethods.PluginDeactivate => await DeactivateAsync(
+                        plugin, parameters, requestCancellationToken).ConfigureAwait(false),
                     PluginMethods.Shutdown => await ShutdownAsync(plugin, requestCancellationToken).ConfigureAwait(false),
                     _ => throw new JsonRpcDispatchException(-32601, $"Unknown method '{method}'.")
                 };
@@ -203,7 +207,17 @@ namespace FocusRgb.PluginSdk
             InitializeParameters parameters,
             CancellationToken cancellationToken)
         {
+            if (!ContractVersion.IsSupported(parameters.ContractVersion))
+            {
+                throw new JsonRpcDispatchException(-32602, "Unsupported host contract version.");
+            }
+
             var result = await plugin.InitializeAsync(parameters, cancellationToken).ConfigureAwait(false);
+            if (!ContractVersion.IsSupported(result.ContractVersion))
+            {
+                throw new JsonRpcDispatchException(-32603, "Unsupported plugin contract version.");
+            }
+
             var version = typeof(PluginServer).Assembly.GetName().Version
                 ?? throw new InvalidOperationException("The SDK assembly version is unavailable.");
             return result with
@@ -215,6 +229,23 @@ namespace FocusRgb.PluginSdk
                     Version = $"{version.Major}.{version.Minor}.{version.Build}"
                 }
             };
+        }
+
+        private static async Task<PluginDeactivateResult> DeactivateAsync(
+            IFocusRgbPlugin plugin, JsonElement parameters, CancellationToken cancellationToken)
+        {
+            if (parameters.ValueKind != JsonValueKind.Object || parameters.EnumerateObject().Any())
+            {
+                throw new JsonRpcDispatchException(-32602, "plugin/deactivate requires an empty object.");
+            }
+
+            var result = await plugin.DeactivateAsync(cancellationToken).ConfigureAwait(false);
+            if (result.Outcome is not ("deactivated" or "still-running" or "nothing-to-deactivate" or "unavailable"))
+            {
+                throw new JsonRpcDispatchException(-32603, "Invalid deactivation outcome.");
+            }
+
+            return result;
         }
 
         private static async Task<object> ShutdownAsync(
