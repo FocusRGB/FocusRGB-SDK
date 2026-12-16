@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace FocusRgb.Contracts
 {
-    /// <summary>Names the JSON-RPC methods in the stable 1.4 plugin protocol.</summary>
+    /// <summary>Names the JSON-RPC methods in the stable 1.5 plugin protocol.</summary>
     public static class PluginMethods
     {
         public const string Initialize = "initialize";
@@ -11,6 +11,10 @@ namespace FocusRgb.Contracts
         public const string BindingApply = "binding/apply";
         public const string BindingRelease = "binding/release";
         public const string PluginDeactivate = "plugin/deactivate";
+        public const string DriverDevicesList = "driver/devices/list";
+        public const string DriverFrame = "driver/frame";
+        public const string DriverRelease = "driver/release";
+        public const string DriverStatusChanged = "driver/statusChanged";
         public const string Shutdown = "shutdown";
         public const string StatusChanged = "status/changed";
         public const string Cancel = "$/cancel";
@@ -179,6 +183,78 @@ namespace FocusRgb.Contracts
         /// <summary>One of deactivated, still-running, nothing-to-deactivate or unavailable.</summary>
         public required string Outcome { get; init; }
         public PluginReason? Reason { get; init; }
+    }
+
+    public static class DriverCapabilities
+    {
+        public const string Devices = "driver.devices";
+        public const string Frames = "driver.frames";
+        public const string Status = "driver.status";
+    }
+
+    public sealed class DriverDevicesListResult
+    {
+        public required IReadOnlyList<DriverDevice> Devices { get; init; }
+    }
+
+    public sealed class DriverDevice
+    {
+        public required string DeviceId { get; init; }
+        public required string PhysicalId { get; init; }
+        public required string DisplayName { get; init; }
+        public required bool Online { get; init; }
+        public required IReadOnlyList<DriverZone> Zones { get; init; }
+    }
+
+    public sealed class DriverZone
+    {
+        public required string ZoneId { get; init; }
+        public required int LedCount { get; init; }
+    }
+
+    public sealed class DriverFrameParameters
+    {
+        public required long Sequence { get; init; }
+        public required IReadOnlyList<DriverFrameDevice> Devices { get; init; }
+    }
+
+    public sealed class DriverFrameDevice
+    {
+        public required string DeviceId { get; init; }
+        public required IReadOnlyList<DriverFrameZone> Zones { get; init; }
+    }
+
+    public sealed class DriverFrameZone
+    {
+        public required string ZoneId { get; init; }
+        public required string Rgb { get; init; }
+    }
+
+    public sealed class DriverReleaseParameters
+    {
+        public required IReadOnlyList<string> DeviceIds { get; init; }
+    }
+
+    public sealed class DriverFrameResult
+    {
+        public required IReadOnlyList<DriverFrameOutcome> Outcomes { get; init; }
+    }
+
+    public sealed class DriverFrameOutcome
+    {
+        public required string DeviceId { get; init; }
+        public required string Outcome { get; init; }
+    }
+
+    public sealed class DriverReleaseResult
+    {
+        public required IReadOnlyList<DriverReleaseOutcome> Outcomes { get; init; }
+    }
+
+    public sealed class DriverReleaseOutcome
+    {
+        public required string DeviceId { get; init; }
+        public required string Outcome { get; init; }
     }
 
     /// <summary>Identifies a request the host no longer waits for.</summary>

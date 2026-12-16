@@ -5,7 +5,7 @@ using FocusRgb.PluginSdk;
 
 namespace FocusRgb.PluginSdk.Tests
 {
-    public sealed class PluginServerTests
+    public sealed partial class PluginServerTests
     {
         [Theory]
         [InlineData("{\"jsonrpc\":2,\"id\":1,\"method\":\"status/get\",\"params\":{}}")]
@@ -101,6 +101,8 @@ namespace FocusRgb.PluginSdk.Tests
         [InlineData("1.2", "1.2")]
         [InlineData("1.4", "1.2")]
         [InlineData("1.4", "1.4")]
+        [InlineData("1.5", "1.4")]
+        [InlineData("1.5", "1.5")]
         public async Task RunAsync_AddsSdkIdentity_WhenVersionsAreSupported(string hostVersion, string pluginVersion)
         {
             var plugin = new InitializingPlugin(pluginVersion);
@@ -134,7 +136,7 @@ namespace FocusRgb.PluginSdk.Tests
             var sdk = actual.GetProperty("sdk");
             Assert.Equal("FocusRgb.PluginSdk", sdk.GetProperty("name").GetString());
             Assert.Equal("dotnet", sdk.GetProperty("language").GetString());
-            Assert.Equal("1.4.0", sdk.GetProperty("version").GetString());
+            Assert.Equal("1.5.0", sdk.GetProperty("version").GetString());
         }
 
         [Fact]
@@ -317,7 +319,18 @@ namespace FocusRgb.PluginSdk.Tests
         {
             private int _line;
 
-            public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+            public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+            {
+                var line = await NextLineAsync(cancellationToken);
+                if (line is null)
+                {
+                    return 0;
+                }
+                (line + "\n").AsMemory().CopyTo(buffer);
+                return line.Length + 1;
+            }
+
+            private async ValueTask<string?> NextLineAsync(CancellationToken cancellationToken)
             {
                 switch (_line++)
                 {
