@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FocusRgb.Contracts;
@@ -6,8 +8,10 @@ using FocusRgb.Contracts;
 namespace FocusRgb.PluginSdk
 {
     /// <summary>Serves newline-delimited JSON-RPC while reserving stdout exclusively for protocol data.</summary>
-    public static class PluginServer
+    public static partial class PluginServer
     {
+        private const int MaxLineBytes = 1024 * 1024;
+
         public static async Task RunAsync(
             IFocusRgbPlugin plugin,
             TextReader input,
@@ -22,19 +26,21 @@ namespace FocusRgb.PluginSdk
 
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var pending = new ConcurrentDictionary<long, CancellationTokenSource>();
-            var tasks = new ConcurrentBag<Task>();
+            var tasks = new List<Task>();
+            using var driver = new DriverSession(plugin);
             using var writeGate = new SemaphoreSlim(1, 1);
             using var errorGate = new SemaphoreSlim(1, 1);
-            plugin.Connect(new PluginHost(output, error, writeGate, errorGate));
+            plugin.Connect(new PluginHost(driver, output, error, writeGate, errorGate));
 
             try
             {
-                while (!lifetime.IsCancellationRequested)
+                await foreach (var line in ReadLinesAsync(input, lifetime.Token).ConfigureAwait(false))
                 {
-                    var line = await input.ReadLineAsync(lifetime.Token).ConfigureAwait(false);
-                    if (line is null)
+                    if (Encoding.UTF8.GetByteCount(line) > MaxLineBytes)
                     {
-                        break;
+                        await WriteErrorAsync(output, writeGate, ReadPrefixId(line), -32602,
+                            "Message exceeds 1 MiB.", lifetime.Token).ConfigureAwait(false);
+                        continue;
                     }
 
                     JsonDocument document;
@@ -64,13 +70,7 @@ namespace FocusRgb.PluginSdk
                             if (TryReadCancelId(root, out var cancelledId)
                                 && pending.TryRemove(cancelledId, out var cancelledRequest))
                             {
-                                try
-                                {
-                                    cancelledRequest.Cancel();
-                                }
-                                catch (ObjectDisposedException)
-                                {
-                                }
+                                Cancel(cancelledRequest);
                             }
                             continue;
                         }
@@ -84,6 +84,24 @@ namespace FocusRgb.PluginSdk
                             continue;
                         }
 
+                        if (method is PluginMethods.DriverDevicesList or PluginMethods.DriverFrame or PluginMethods.DriverRelease
+                            && (!root.TryGetProperty("params", out _) || root.EnumerateObject().Count() != 4))
+                        {
+                            await WriteErrorAsync(output, writeGate, id, -32602, "Invalid driver request.", lifetime.Token)
+                                .ConfigureAwait(false);
+                            continue;
+                        }
+
+                        tasks.RemoveAll(task => task.IsCompletedSuccessfully);
+                        if (method == PluginMethods.Shutdown)
+                        {
+                            foreach (var request in pending.Values)
+                            {
+                                Cancel(request);
+                            }
+                            await Task.WhenAll(tasks).ConfigureAwait(false);
+                        }
+
                         var parameters = root.TryGetProperty("params", out var value)
                             ? value.Clone()
                             : method == PluginMethods.PluginDeactivate
@@ -93,6 +111,7 @@ namespace FocusRgb.PluginSdk
                         pending[id] = requestCancellation;
                         var task = HandleRequestAsync(
                             plugin,
+                            driver,
                             output,
                             error,
                             writeGate,
@@ -142,8 +161,78 @@ namespace FocusRgb.PluginSdk
             }
         }
 
+        private static async IAsyncEnumerable<string> ReadLinesAsync(
+            TextReader input, [EnumeratorCancellation] CancellationToken token)
+        {
+            var buffer = new char[8192];
+            var line = new StringBuilder();
+            int read;
+            while ((read = await input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0)
+            {
+                var start = 0;
+                while (start < read)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var end = Array.IndexOf(buffer, '\n', start, read - start);
+                    var length = (end < 0 ? read : end) - start;
+                    // Retain a bounded prefix and drain excess through LF, including split CRLF.
+                    line.Append(buffer, start, Math.Min(length, MaxLineBytes + 2 - line.Length));
+                    if (end < 0)
+                    {
+                        break;
+                    }
+                    if (line.Length > 0 && line[^1] == '\r')
+                    {
+                        line.Length--;
+                    }
+                    yield return line.ToString();
+                    line.Clear();
+                    start = end + 1;
+                }
+            }
+            if (line.Length > 0)
+            {
+                yield return line.ToString();
+            }
+        }
+
+        private static long? ReadPrefixId(string line)
+        {
+            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(line), isFinalBlock: false, state: default);
+            try
+            {
+                while (reader.Read())
+                {
+                    if (reader.CurrentDepth == 1 && reader.TokenType == JsonTokenType.PropertyName
+                        && reader.ValueTextEquals("id") && reader.Read() && reader.TokenType == JsonTokenType.Number
+                        && reader.TryGetInt64(out var id))
+                    {
+                        return id;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // A truncated or invalid envelope may have no readable request ID.
+            }
+            return null;
+        }
+
+        private static void Cancel(CancellationTokenSource request)
+        {
+            try
+            {
+                request.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Completion can race cancellation.
+            }
+        }
+
         private static async Task HandleRequestAsync(
             IFocusRgbPlugin plugin,
+            DriverSession driver,
             TextWriter output,
             TextWriter error,
             SemaphoreSlim writeGate,
@@ -159,7 +248,7 @@ namespace FocusRgb.PluginSdk
                 object result = method switch
                 {
                     PluginMethods.Initialize => await InitializeAsync(
-                        plugin, Deserialize<InitializeParameters>(parameters), requestCancellationToken)
+                        plugin, driver, Deserialize<InitializeParameters>(parameters), requestCancellationToken)
                         .ConfigureAwait(false),
                     PluginMethods.StatusGet => await plugin.GetStatusAsync(requestCancellationToken).ConfigureAwait(false),
                     PluginMethods.CatalogList => await plugin.ListCatalogAsync(
@@ -170,6 +259,8 @@ namespace FocusRgb.PluginSdk
                         Deserialize<BindingReleaseParameters>(parameters), requestCancellationToken).ConfigureAwait(false),
                     PluginMethods.PluginDeactivate => await DeactivateAsync(
                         plugin, parameters, requestCancellationToken).ConfigureAwait(false),
+                    PluginMethods.DriverDevicesList or PluginMethods.DriverFrame or PluginMethods.DriverRelease =>
+                        await driver.DispatchAsync(method, parameters, requestCancellationToken).ConfigureAwait(false),
                     PluginMethods.Shutdown => await ShutdownAsync(plugin, requestCancellationToken).ConfigureAwait(false),
                     _ => throw new JsonRpcDispatchException(-32601, $"Unknown method '{method}'.")
                 };
@@ -204,6 +295,7 @@ namespace FocusRgb.PluginSdk
 
         private static async Task<InitializeResult> InitializeAsync(
             IFocusRgbPlugin plugin,
+            DriverSession driver,
             InitializeParameters parameters,
             CancellationToken cancellationToken)
         {
@@ -218,6 +310,7 @@ namespace FocusRgb.PluginSdk
                 throw new JsonRpcDispatchException(-32603, "Unsupported plugin contract version.");
             }
 
+            driver.Configure(parameters.ContractVersion, result);
             var version = typeof(PluginServer).Assembly.GetName().Version
                 ?? throw new InvalidOperationException("The SDK assembly version is unavailable.");
             return result with
@@ -303,7 +396,7 @@ namespace FocusRgb.PluginSdk
             {
                 ["jsonrpc"] = "2.0",
                 ["id"] = id,
-                ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
+                ["error"] = new JsonObject { ["code"] = code, ["message"] = message.Length > 4096 ? "Invalid request." : message }
             }, cancellationToken).ConfigureAwait(false);
 
         private static async Task WriteAsync(
@@ -313,6 +406,10 @@ namespace FocusRgb.PluginSdk
             CancellationToken cancellationToken)
         {
             var json = JsonSerializer.Serialize(response, PluginJson.Options);
+            if (Encoding.UTF8.GetByteCount(json) > MaxLineBytes)
+            {
+                throw new JsonRpcDispatchException(-32603, "Response exceeds 1 MiB.");
+            }
             await writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -349,16 +446,30 @@ namespace FocusRgb.PluginSdk
         }
 
         private sealed class PluginHost(
+            DriverSession driver,
             TextWriter output,
             TextWriter error,
             SemaphoreSlim writeGate,
             SemaphoreSlim errorGate) : IPluginHost
         {
             public Task NotifyStatusChangedAsync(CancellationToken cancellationToken = default) =>
+                NotifyAsync(PluginMethods.StatusChanged, cancellationToken);
+
+            public Task NotifyDriverStatusChangedAsync(CancellationToken cancellationToken = default)
+            {
+                if (!driver.StatusEnabled)
+                {
+                    throw new InvalidOperationException("driver.status was not negotiated.");
+                }
+
+                return NotifyAsync(PluginMethods.DriverStatusChanged, cancellationToken);
+            }
+
+            private Task NotifyAsync(string method, CancellationToken cancellationToken) =>
                 WriteAsync(output, writeGate, new
                 {
                     jsonrpc = "2.0",
-                    method = PluginMethods.StatusChanged,
+                    method,
                     @params = new { }
                 }, cancellationToken);
 
