@@ -264,7 +264,9 @@ namespace FocusRgb.PluginSdk
                     PluginMethods.Shutdown => await ShutdownAsync(plugin, requestCancellationToken).ConfigureAwait(false),
                     _ => throw new JsonRpcDispatchException(-32601, $"Unknown method '{method}'.")
                 };
-                await WriteResultAsync(output, writeGate, id, result, responseCancellationToken).ConfigureAwait(false);
+                var publish = result is DriverDevicesListResult inventory ? driver.PrepareInventory(inventory) : null;
+                await WriteAsync(output, writeGate, new { jsonrpc = "2.0", id, result }, responseCancellationToken, publish)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (requestCancellationToken.IsCancellationRequested)
             {
@@ -376,15 +378,6 @@ namespace FocusRgb.PluginSdk
                 && idValue.TryGetInt64(out id);
         }
 
-        private static async Task WriteResultAsync(
-            TextWriter output,
-            SemaphoreSlim writeGate,
-            long id,
-            object result,
-            CancellationToken cancellationToken) =>
-            await WriteAsync(output, writeGate, new { jsonrpc = "2.0", id, result }, cancellationToken)
-                .ConfigureAwait(false);
-
         private static async Task WriteErrorAsync(
             TextWriter output,
             SemaphoreSlim writeGate,
@@ -403,7 +396,8 @@ namespace FocusRgb.PluginSdk
             TextWriter output,
             SemaphoreSlim writeGate,
             object response,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action? beforeWrite = null)
         {
             var json = JsonSerializer.Serialize(response, PluginJson.Options);
             if (Encoding.UTF8.GetByteCount(json) > MaxLineBytes)
@@ -413,6 +407,7 @@ namespace FocusRgb.PluginSdk
             await writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                beforeWrite?.Invoke();
                 await output.WriteLineAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }

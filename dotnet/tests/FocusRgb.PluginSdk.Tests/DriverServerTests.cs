@@ -38,21 +38,87 @@ namespace FocusRgb.PluginSdk.Tests
         private static string? Outcome(JsonElement reply, int index = 0) =>
             reply.GetProperty("result").GetProperty("outcomes")[index].GetProperty("outcome").GetString();
 
-        [Fact]
-        public async Task RunAsync_DispatchesDriverLifecycle_WhenNegotiated()
+        [Theory]
+        [InlineData("1.5", "1.5")]
+        [InlineData("1.6", "1.5")]
+        [InlineData("1.6", "1.6")]
+        public async Task RunAsync_DispatchesDriverLifecycle_WhenNegotiated(string host, string version)
         {
-            var plugin = new DriverPlugin { Notify = true };
-            var replies = await RunDriverAsync(plugin, InitializeRequest("1.5"), ListDevices, Frame(), Release, Shutdown);
+            var plugin = new DriverPlugin { Notify = true, Version = version };
+            var replies = await RunDriverAsync(plugin, InitializeRequest(host), ListDevices, Frame(), Release, Shutdown);
 
-            Assert.Equal("1.5", replies[0].GetProperty("result").GetProperty("contractVersion").GetString());
+            Assert.Equal(version, replies[0].GetProperty("result").GetProperty("contractVersion").GetString());
             Assert.Equal("driver/statusChanged", replies[1].GetProperty("method").GetString());
             Assert.Empty(replies[1].GetProperty("params").EnumerateObject());
             Assert.Equal("mac:001122aabbcc", replies[2].GetProperty("result").GetProperty("devices")[0]
                 .GetProperty("physicalId").GetString());
+            Assert.False(replies[2].GetProperty("result").GetProperty("devices")[0]
+                .GetProperty("zones")[0].TryGetProperty("leds", out _));
             Assert.Equal("accepted", Outcome(replies[3]));
             Assert.Equal("/wAA", Assert.Single(Assert.Single(plugin.LastFrame!.Devices).Zones).Rgb);
             Assert.Equal("released", Outcome(replies[4]));
             Assert.Equal(["frame", "release", "shutdown"], plugin.Events);
+        }
+
+        [Fact]
+        public async Task RunAsync_RejectsDriver_WhenVersionExceedsOffer()
+        {
+            var plugin = new DriverPlugin { Version = "1.6" };
+            Assert.Equal(-32603, Error(Assert.Single(await RunDriverAsync(plugin, InitializeRequest("1.5")))));
+        }
+
+        [Fact]
+        public async Task RunAsync_PreservesLedOrder_WhenGeometryIsNegotiated()
+        {
+            var label = string.Concat(Enumerable.Repeat("\U0001F600", 128));
+            var plugin = new DriverPlugin
+            {
+                Version = "1.6", LedCount = 2,
+                Leds = [new("z._:-", 1, 0, label), new("a", 0, 0.5)]
+            };
+            var replies = await RunDriverAsync(plugin, InitializeRequest("1.6"), ListDevices, Frame(), Frame("AAAA/wAA", 2));
+            var leds = replies[1].GetProperty("result").GetProperty("devices")[0].GetProperty("zones")[0].GetProperty("leds");
+            Assert.Equal(plugin.Leds, leds.Deserialize<DriverLed[]>(PluginJson.Options));
+            Assert.False(leds[1].TryGetProperty("label", out _));
+            Assert.Equal("rejected", Outcome(replies[2]));
+            Assert.Equal("accepted", Outcome(replies[3]));
+            Assert.Single(plugin.Events);
+        }
+
+        [Fact]
+        public async Task RunAsync_RejectsInventoryAndFrame_WhenGeometryIsInvalidOrUnavailable()
+        {
+            DriverLed led = new("a", 0, 1);
+            DriverLed[][] invalid =
+            [
+                [], [null!], [led with { Id = "" }], [led with { Id = "a b" }],
+                [led with { Id = new string('a', 65) }], [led with { Label = new string('a', 129) }],
+                [led with { X = -0.1 }], [led with { Y = 1.1 }],
+                [led with { X = double.NaN }], [led with { Y = double.PositiveInfinity }]
+            ];
+            foreach (var leds in invalid)
+            {
+                await AssertRejectedAsync(new DriverPlugin { Version = "1.6", Leds = leds });
+            }
+            await AssertRejectedAsync(new DriverPlugin { Version = "1.6", LedCount = 2, Leds = [led, led] });
+            await AssertRejectedAsync(new DriverPlugin { Version = "1.5", Leds = [led] });
+        }
+
+        [Fact]
+        public async Task RunAsync_RejectsInventoryAndFrame_WhenGeometryExceedsTransportLimit()
+        {
+            var label = new string('a', 128);
+            var leds = Enumerable.Range(0, 8192).Select(i => new DriverLed($"k{i}", 0, 0, label)).ToArray();
+            await AssertRejectedAsync(new DriverPlugin { Version = "1.6", LedCount = leds.Length, Leds = leds });
+        }
+
+        private static async Task AssertRejectedAsync(DriverPlugin plugin)
+        {
+            var replies = await RunDriverAsync(plugin, InitializeRequest("1.6"), ListDevices,
+                Frame(new string('A', plugin.LedCount * 4)));
+            Assert.Equal(-32603, Error(replies[1]));
+            Assert.Equal("rejected", Outcome(replies[2]));
+            Assert.Null(plugin.LastFrame);
         }
 
         [Fact]
@@ -182,6 +248,8 @@ namespace FocusRgb.PluginSdk.Tests
             public bool Notify { get; init; }
             public bool Block { get; init; }
             public bool BadResults { get; init; }
+            public string Version { get; init; } = "1.5";
+            public IReadOnlyList<DriverLed>? Leds { get; init; }
             public int LedCount { get; init; } = 1;
             public string DevicesSupport { get; init; } = "unverified";
             public List<string> Events { get; } = [];
@@ -192,7 +260,7 @@ namespace FocusRgb.PluginSdk.Tests
             public override Task<InitializeResult> InitializeAsync(InitializeParameters parameters, CancellationToken cancellationToken) =>
                 Task.FromResult(new InitializeResult
                 {
-                    PluginId = "test-driver", PluginVersion = "1.0.0", ContractVersion = "1.5",
+                    PluginId = "test-driver", PluginVersion = "1.0.0", ContractVersion = Version,
                     Capabilities =
                     [
                         new() { Id = "driver.devices", Support = DevicesSupport },
@@ -212,7 +280,7 @@ namespace FocusRgb.PluginSdk.Tests
                     Devices = [new DriverDevice
                     {
                         DeviceId = "a", DisplayName = "Desk", PhysicalId = "mac:001122aabbcc", Online = true,
-                        Zones = [new DriverZone { ZoneId = "z", LedCount = LedCount }]
+                        Zones = [new DriverZone { ZoneId = "z", LedCount = LedCount, Leds = Leds }]
                     }]
                 };
             }

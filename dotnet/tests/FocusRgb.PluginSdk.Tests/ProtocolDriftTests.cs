@@ -7,7 +7,7 @@ namespace FocusRgb.PluginSdk.Tests
     public sealed class ProtocolDriftTests
     {
         [Fact]
-        public void ContractVersion_MatchesPinnedProtocol() => Assert.Equal("1.5", ContractVersion.Current);
+        public void ContractVersion_MatchesPinnedProtocol() => Assert.Equal("1.6", ContractVersion.Current);
 
         [Fact]
         public void ProtocolSchema_UsesPinnedReleaseId()
@@ -15,7 +15,7 @@ namespace FocusRgb.PluginSdk.Tests
             using var schema = ReadSchema("plugin-protocol.schema.json");
 
             Assert.Equal(
-                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.5.0/sdk/spec/plugin-protocol.schema.json",
+                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.6.0/sdk/spec/plugin-protocol.schema.json",
                 schema.RootElement.GetProperty("$id").GetString());
         }
 
@@ -25,7 +25,7 @@ namespace FocusRgb.PluginSdk.Tests
             using var schema = ReadSchema("plugin-manifest.schema.json");
 
             Assert.Equal(
-                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.5.0/sdk/spec/plugin-manifest.schema.json",
+                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.6.0/sdk/spec/plugin-manifest.schema.json",
                 schema.RootElement.GetProperty("$id").GetString());
         }
 
@@ -58,7 +58,7 @@ namespace FocusRgb.PluginSdk.Tests
             {
                 var versions = shape.GetProperty("properties").GetProperty("contractVersion").GetProperty("enum")
                     .EnumerateArray().Select(value => value.GetString()!).ToArray();
-                Assert.Equal(["1.0", "1.1", "1.2", "1.4", "1.5"], versions);
+                Assert.Equal(["1.0", "1.1", "1.2", "1.4", "1.5", "1.6"], versions);
                 Assert.All(versions, version => Assert.True(ContractVersion.IsSupported(version)));
             }
         }
@@ -96,6 +96,7 @@ namespace FocusRgb.PluginSdk.Tests
             { typeof(PluginDeactivateResult), "pluginDeactivateResult" },
             { typeof(DriverDevicesListResult), "driverDevicesListResult" },
             { typeof(DriverDevice), "driverDevice" },
+            { typeof(DriverLed), "driverLed" },
             { typeof(DriverZone), "driverZone" },
             { typeof(DriverFrameParameters), "driverFrameParameters" },
             { typeof(DriverFrameDevice), "driverFrameDevice" },
@@ -151,6 +152,9 @@ namespace FocusRgb.PluginSdk.Tests
                 .ToHashSet(StringComparer.Ordinal);
 
             Assert.True(contractProperties.SetEquals(schemaProperties));
+            var resources = schema.RootElement.GetProperty("properties").GetProperty("resources")
+                .GetProperty("items").GetProperty("enum").EnumerateArray();
+            Assert.Contains(resources, value => value.GetString() == "usb.hid");
         }
 
         [Fact]
@@ -185,7 +189,7 @@ namespace FocusRgb.PluginSdk.Tests
         {
             var specRoot = Environment.GetEnvironmentVariable("FOCUSRGB_SPEC_ROOT");
             Assert.False(string.IsNullOrWhiteSpace(specRoot),
-                "FOCUSRGB_SPEC_ROOT must point to a checkout of FocusRGB tag spec-v1.5.0.");
+                "FOCUSRGB_SPEC_ROOT must point to a checkout of FocusRGB tag spec-v1.6.0.");
             var path = Path.Combine(specRoot, "sdk", "spec", fileName);
             Assert.True(File.Exists(path), $"Pinned schema was not found at {path}.");
             return JsonDocument.Parse(File.ReadAllText(path));
@@ -195,6 +199,10 @@ namespace FocusRgb.PluginSdk.Tests
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(string)) return "string";
+            if (type == typeof(double))
+            {
+                return "number";
+            }
             if (type == typeof(bool)) return "boolean";
             if (type == typeof(long) || type == typeof(int)) return "integer";
             if (type == typeof(DateTimeOffset)) return "string:date-time";
