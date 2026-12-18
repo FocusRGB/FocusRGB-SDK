@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace FocusRgb.Contracts
 {
-    /// <summary>Names the JSON-RPC methods in the stable 1.5 plugin protocol.</summary>
+    /// <summary>Names the JSON-RPC methods in the stable 1.6 plugin protocol.</summary>
     public static class PluginMethods
     {
         public const string Initialize = "initialize";
@@ -210,7 +210,10 @@ namespace FocusRgb.Contracts
     {
         public required string ZoneId { get; init; }
         public required int LedCount { get; init; }
+        public IReadOnlyList<DriverLed>? Leds { get; init; }
     }
+
+    public sealed record DriverLed(string Id, double X, double Y, string? Label = null);
 
     public sealed class DriverFrameParameters
     {

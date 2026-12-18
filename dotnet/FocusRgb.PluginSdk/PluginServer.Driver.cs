@@ -25,6 +25,7 @@ namespace FocusRgb.PluginSdk
             private long _lastSequence;
             private bool _devices;
             private bool _frames;
+            private bool _geometry;
             public bool StatusEnabled { get; private set; }
 
             public void Dispose() => _writes.Dispose();
@@ -39,7 +40,8 @@ namespace FocusRgb.PluginSdk
                         continue;
                     }
 
-                    if (hostVersion != "1.5" || result.ContractVersion != "1.5"
+                    if (hostVersion is not ("1.5" or "1.6")
+                        || (result.ContractVersion != "1.5" && result.ContractVersion != hostVersion)
                         || capability.Support is not ("supported" or "unverified" or "unsupported")
                         || !declared.TryAdd(capability.Id, capability.Support != "unsupported"))
                     {
@@ -51,6 +53,7 @@ namespace FocusRgb.PluginSdk
                 {
                     throw new JsonRpcDispatchException(-32603, "Driver capabilities require driver.devices.");
                 }
+                _geometry = result.ContractVersion == "1.6";
                 _devices = declared.GetValueOrDefault(DriverCapabilities.Devices);
                 _frames = declared.GetValueOrDefault(DriverCapabilities.Frames);
                 StatusEnabled = declared.GetValueOrDefault(DriverCapabilities.Status);
@@ -72,8 +75,7 @@ namespace FocusRgb.PluginSdk
 
                     var result = await plugin.ListDriverDevicesAsync(token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
-                    _ledCounts = ValidateInventory(result);
-                    return result;
+                    return result ?? throw new JsonRpcDispatchException(-32603, "Missing driver inventory.");
                 }
 
                 // Release waits for earlier writes. Never queue stale frames behind a slow device.
@@ -196,9 +198,9 @@ namespace FocusRgb.PluginSdk
                 return rejected.Count == 0 ? result : new DriverFrameResult { Outcomes = [.. result.Outcomes, .. rejected] };
             }
 
-            private static Dictionary<(string, string), int> ValidateInventory(DriverDevicesListResult result)
+            public Action PrepareInventory(DriverDevicesListResult result)
             {
-                if (result?.Devices is not { Count: <= 64 })
+                if (result.Devices is not { Count: <= 64 })
                 {
                     throw new JsonRpcDispatchException(-32603, "Invalid driver inventory.");
                 }
@@ -221,13 +223,35 @@ namespace FocusRgb.PluginSdk
                     {
                         if (zone is null || !ValidId(zone.ZoneId) || zone.LedCount is < 1 or > MaxLeds
                             || (total += zone.LedCount) > MaxLeds
+                            || (zone.Leds is not null && (!_geometry || !ValidLeds(zone.Leds, zone.LedCount)))
                             || !counts.TryAdd((device.DeviceId, zone.ZoneId), zone.LedCount))
                         {
                             throw new JsonRpcDispatchException(-32603, "Invalid driver zone.");
                         }
                     }
                 }
-                return counts;
+                // Publish in response order only after the envelope passes the transport limit.
+                return () => _ledCounts = counts;
+            }
+
+            private static bool ValidLeds(IReadOnlyList<DriverLed> leds, int count)
+            {
+                if (leds.Count != count)
+                {
+                    return false;
+                }
+
+                var ids = new HashSet<string>();
+                foreach (var led in leds)
+                {
+                    if (led is null || !ValidId(led.Id) || !ids.Add(led.Id)
+                        || led.X is not (>= 0 and <= 1) || led.Y is not (>= 0 and <= 1)
+                        || led.Label?.EnumerateRunes().Count() > 128)
+                    {
+                        return false;
+                    }
+                }
+                return true;
             }
 
             private static bool ValidId(string id) => id is { Length: >= 1 and <= 64 }

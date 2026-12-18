@@ -136,7 +136,7 @@ namespace FocusRgb.PluginSdk.Tests
             var sdk = actual.GetProperty("sdk");
             Assert.Equal("FocusRgb.PluginSdk", sdk.GetProperty("name").GetString());
             Assert.Equal("dotnet", sdk.GetProperty("language").GetString());
-            Assert.Equal("1.5.0", sdk.GetProperty("version").GetString());
+            Assert.Equal("1.6.0", sdk.GetProperty("version").GetString());
         }
 
         [Fact]
