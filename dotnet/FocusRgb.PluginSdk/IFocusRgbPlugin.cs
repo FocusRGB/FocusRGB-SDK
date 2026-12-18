@@ -12,7 +12,7 @@ namespace FocusRgb.PluginSdk
         Task LogAsync(string message, CancellationToken cancellationToken = default);
     }
 
-    /// <summary>Implements the stable methods in the FocusRGB 1.5 process-plugin contract.</summary>
+    /// <summary>Implements the stable methods in the FocusRGB 1.6 process-plugin contract.</summary>
     public interface IFocusRgbPlugin
     {
         void Connect(IPluginHost host)

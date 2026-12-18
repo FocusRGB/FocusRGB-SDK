@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "focusrgb-plugin-template",
   "version": "0.1.0",
-  "contractVersion": "1.5",
+  "contractVersion": "1.6",
   "entryPoint": "FocusRgb.Plugin.Template.dll",
   "operatingSystems": ["windows", "linux", "macos"],
   "architectures": ["x64", "arm64"],
