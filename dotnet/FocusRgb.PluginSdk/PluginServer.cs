@@ -38,7 +38,16 @@ namespace FocusRgb.PluginSdk
                 {
                     if (Encoding.UTF8.GetByteCount(line) > MaxLineBytes)
                     {
-                        await WriteErrorAsync(output, writeGate, ReadPrefixId(line), -32602,
+                        var prefixId = ReadPrefixId(line, out var preview);
+                        if (prefixId is null && preview is not null)
+                        {
+                            if (preview == PluginMethods.PreviewInventory)
+                            {
+                                driver.DiscardPreview();
+                            }
+                            continue;
+                        }
+                        await WriteErrorAsync(output, writeGate, prefixId, -32602,
                             "Message exceeds 1 MiB.", lifetime.Token).ConfigureAwait(false);
                         continue;
                     }
@@ -71,6 +80,20 @@ namespace FocusRgb.PluginSdk
                                 && pending.TryRemove(cancelledId, out var cancelledRequest))
                             {
                                 Cancel(cancelledRequest);
+                            }
+                            continue;
+                        }
+
+                        if (method is PluginMethods.PreviewInventory or PluginMethods.PreviewFrame
+                            && !root.TryGetProperty("id", out _))
+                        {
+                            try
+                            {
+                                await driver.PreviewAsync(method, root, lifetime.Token).ConfigureAwait(false);
+                            }
+                            catch (Exception exception) when (!lifetime.IsCancellationRequested)
+                            {
+                                await WriteLogAsync(error, errorGate, exception.Message, lifetime.Token).ConfigureAwait(false);
                             }
                             continue;
                         }
@@ -196,15 +219,27 @@ namespace FocusRgb.PluginSdk
             }
         }
 
-        private static long? ReadPrefixId(string line)
+        private static long? ReadPrefixId(string line, out string? preview)
         {
+            preview = null;
             var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(line), isFinalBlock: false, state: default);
             try
             {
                 while (reader.Read())
                 {
-                    if (reader.CurrentDepth == 1 && reader.TokenType == JsonTokenType.PropertyName
-                        && reader.ValueTextEquals("id") && reader.Read() && reader.TokenType == JsonTokenType.Number
+                    if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName)
+                    {
+                        continue;
+                    }
+                    if (reader.ValueTextEquals("method"))
+                    {
+                        if (reader.Read() && reader.TokenType == JsonTokenType.String)
+                        {
+                            preview = reader.ValueTextEquals(PluginMethods.PreviewInventory) ? PluginMethods.PreviewInventory
+                                : reader.ValueTextEquals(PluginMethods.PreviewFrame) ? PluginMethods.PreviewFrame : null;
+                        }
+                    }
+                    else if (reader.ValueTextEquals("id") && reader.Read() && reader.TokenType == JsonTokenType.Number
                         && reader.TryGetInt64(out var id))
                     {
                         return id;

@@ -12,7 +12,7 @@ namespace FocusRgb.PluginSdk
         Task LogAsync(string message, CancellationToken cancellationToken = default);
     }
 
-    /// <summary>Implements the stable methods in the FocusRGB 1.6 process-plugin contract.</summary>
+    /// <summary>Implements the stable methods in the FocusRGB 1.7 process-plugin contract.</summary>
     public interface IFocusRgbPlugin
     {
         void Connect(IPluginHost host)
@@ -51,6 +51,14 @@ namespace FocusRgb.PluginSdk
         Task<DriverReleaseResult> ReleaseDriverAsync(
             DriverReleaseParameters parameters, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        /// <summary>Replace all preview devices and clear previous pixels.</summary>
+        Task OnPreviewInventoryAsync(IReadOnlyList<PreviewDriver> drivers, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        /// <summary>Mirror one qualified device. Empty zones clear it on release.</summary>
+        Task OnPreviewFrameAsync(DriverFrameDevice frame, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
 
         Task ShutdownAsync(CancellationToken cancellationToken);
     }

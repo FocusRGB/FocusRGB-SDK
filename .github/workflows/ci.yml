@@ -17,11 +17,11 @@ jobs:
       FOCUSRGB_SPEC_ROOT: ${{ github.workspace }}/build/focusrgb-spec
     steps:
       - uses: actions/checkout@v7
-      - name: Check out protocol 1.6
+      - name: Check out protocol 1.7
         uses: actions/checkout@v7
         with:
           repository: FocusRGB/FocusRGB
-          ref: spec-v1.6.0
+          ref: spec-v1.7.0
           path: build/focusrgb-spec
           sparse-checkout: |
             sdk/spec

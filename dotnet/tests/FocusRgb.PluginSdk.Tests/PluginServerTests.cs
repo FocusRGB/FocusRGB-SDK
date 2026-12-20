@@ -103,6 +103,8 @@ namespace FocusRgb.PluginSdk.Tests
         [InlineData("1.4", "1.4")]
         [InlineData("1.5", "1.4")]
         [InlineData("1.5", "1.5")]
+        [InlineData("1.6", "1.6")]
+        [InlineData("1.7", "1.7")]
         public async Task RunAsync_AddsSdkIdentity_WhenVersionsAreSupported(string hostVersion, string pluginVersion)
         {
             var plugin = new InitializingPlugin(pluginVersion);
@@ -136,7 +138,7 @@ namespace FocusRgb.PluginSdk.Tests
             var sdk = actual.GetProperty("sdk");
             Assert.Equal("FocusRgb.PluginSdk", sdk.GetProperty("name").GetString());
             Assert.Equal("dotnet", sdk.GetProperty("language").GetString());
-            Assert.Equal("1.6.0", sdk.GetProperty("version").GetString());
+            Assert.Equal("1.7.0", sdk.GetProperty("version").GetString());
         }
 
         [Fact]
