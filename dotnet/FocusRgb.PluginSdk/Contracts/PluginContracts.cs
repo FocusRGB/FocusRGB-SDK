@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace FocusRgb.Contracts
 {
-    /// <summary>Names the JSON-RPC methods in the stable 1.6 plugin protocol.</summary>
+    /// <summary>Names the JSON-RPC methods in the stable 1.7 plugin protocol.</summary>
     public static class PluginMethods
     {
         public const string Initialize = "initialize";
@@ -15,6 +15,8 @@ namespace FocusRgb.Contracts
         public const string DriverFrame = "driver/frame";
         public const string DriverRelease = "driver/release";
         public const string DriverStatusChanged = "driver/statusChanged";
+        public const string PreviewInventory = "preview/inventory";
+        public const string PreviewFrame = "preview/frame";
         public const string Shutdown = "shutdown";
         public const string StatusChanged = "status/changed";
         public const string Cancel = "$/cancel";
@@ -191,6 +193,19 @@ namespace FocusRgb.Contracts
         public const string Frames = "driver.frames";
         public const string Status = "driver.status";
     }
+
+    public static class PreviewCapabilities
+    {
+        public const string Devices = "preview.devices";
+    }
+
+    public sealed record PreviewInventoryPart(int Index, bool Last, string Data);
+
+    public sealed record PreviewDriver(
+        string DriverId, string DisplayName, string Status, IReadOnlyList<PreviewDevice> Devices);
+
+    public sealed record PreviewDevice(
+        string DeviceId, string DisplayName, bool Online, IReadOnlyList<DriverZone> Zones);
 
     public sealed class DriverDevicesListResult
     {

@@ -1,9 +1,9 @@
 # FocusRgb.Plugin.Template
 
-Standalone FocusRGB 1.6 process-plugin starter. It depends only on the public
+Standalone FocusRGB 1.7 process-plugin starter. It depends only on the public
 `FocusRgb.PluginSdk` package and does not require an app source checkout.
 
-The template targets `FocusRgb.PluginSdk` 1.6.0. Until it is published on nuget.org, restore from a local package feed.
+The template targets `FocusRgb.PluginSdk` 1.7.0. Until it is published on nuget.org, restore from a local package feed.
 
 ## Create a plugin repository
 
@@ -27,4 +27,4 @@ Run the language-neutral conformance check before packaging:
 python path/to/plugin-conformance.py --plugin-id my-device -- dotnet bin/Release/net10.0/FocusRgb.Plugin.MyDevice.dll
 ```
 
-See the [FocusRGB plugin protocol](https://github.com/FocusRGB/FocusRGB/blob/spec-v1.6.0/sdk/spec/plugin-protocol.md).
+See the [FocusRGB plugin protocol](https://github.com/FocusRGB/FocusRGB/blob/spec-v1.7.0/sdk/spec/plugin-protocol.md).
