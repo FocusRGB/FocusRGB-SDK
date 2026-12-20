@@ -17,6 +17,7 @@ namespace FocusRgb.PluginSdk
             {
                 PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
                 AllowDuplicateProperties = false,
+                RespectRequiredConstructorParameters = true,
                 UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
             };
 
@@ -28,20 +29,36 @@ namespace FocusRgb.PluginSdk
             private bool _geometry;
             public bool StatusEnabled { get; private set; }
 
-            public void Dispose() => _writes.Dispose();
+            public void Dispose()
+            {
+                DiscardPreview();
+                _writes.Dispose();
+            }
 
             public void Configure(string hostVersion, InitializeResult result)
             {
                 var declared = new Dictionary<string, bool>();
+                bool? preview = null;
                 foreach (var capability in result.Capabilities)
                 {
+                    if (capability.Id == PreviewCapabilities.Devices)
+                    {
+                        if (hostVersion != "1.7" || result.ContractVersion != "1.7" || preview.HasValue
+                            || capability.Support is not ("supported" or "unverified" or "unsupported"))
+                        {
+                            throw new JsonRpcDispatchException(-32603, "Invalid preview capability.");
+                        }
+                        preview = capability.Support != "unsupported";
+                        continue;
+                    }
+
                     if (capability.Id is not (DriverCapabilities.Devices or DriverCapabilities.Frames or DriverCapabilities.Status))
                     {
                         continue;
                     }
 
-                    if (hostVersion is not ("1.5" or "1.6")
-                        || (result.ContractVersion != "1.5" && result.ContractVersion != hostVersion)
+                    if (result.ContractVersion is not ("1.5" or "1.6" or "1.7")
+                        || string.CompareOrdinal(result.ContractVersion, hostVersion) > 0
                         || capability.Support is not ("supported" or "unverified" or "unsupported")
                         || !declared.TryAdd(capability.Id, capability.Support != "unsupported"))
                     {
@@ -53,7 +70,8 @@ namespace FocusRgb.PluginSdk
                 {
                     throw new JsonRpcDispatchException(-32603, "Driver capabilities require driver.devices.");
                 }
-                _geometry = result.ContractVersion == "1.6";
+                _preview = preview == true;
+                _geometry = result.ContractVersion is "1.6" or "1.7";
                 _devices = declared.GetValueOrDefault(DriverCapabilities.Devices);
                 _frames = declared.GetValueOrDefault(DriverCapabilities.Frames);
                 StatusEnabled = declared.GetValueOrDefault(DriverCapabilities.Status);
@@ -149,14 +167,12 @@ namespace FocusRgb.PluginSdk
                     var matches = true;
                     foreach (var zone in device.Zones)
                     {
-                        if (zone is null || !ValidId(zone.ZoneId) || !zones.Add(zone.ZoneId)
-                            || zone.Rgb is not { Length: > 0 } rgb || rgb.Length % 4 != 0
-                            || rgb.AsSpan().ContainsAnyExcept(Base64Alphabet))
+                        if (zone is null || !ValidId(zone.ZoneId) || !zones.Add(zone.ZoneId))
                         {
                             throw new JsonException("Invalid frame zone or RGB24 data.");
                         }
 
-                        var count = rgb.Length / 4;
+                        var count = RgbCount(zone.Rgb);
                         total += count;
                         if (total > MaxLeds)
                         {
@@ -221,9 +237,7 @@ namespace FocusRgb.PluginSdk
                     var total = 0;
                     foreach (var zone in device.Zones)
                     {
-                        if (zone is null || !ValidId(zone.ZoneId) || zone.LedCount is < 1 or > MaxLeds
-                            || (total += zone.LedCount) > MaxLeds
-                            || (zone.Leds is not null && (!_geometry || !ValidLeds(zone.Leds, zone.LedCount)))
+                        if (!ValidZone(zone, _geometry, ref total)
                             || !counts.TryAdd((device.DeviceId, zone.ZoneId), zone.LedCount))
                         {
                             throw new JsonRpcDispatchException(-32603, "Invalid driver zone.");
@@ -233,6 +247,20 @@ namespace FocusRgb.PluginSdk
                 // Publish in response order only after the envelope passes the transport limit.
                 return () => _ledCounts = counts;
             }
+
+            private static int RgbCount(string rgb)
+            {
+                if (rgb is not { Length: > 0 } || rgb.Length % 4 != 0 || rgb.AsSpan().ContainsAnyExcept(Base64Alphabet))
+                {
+                    throw new JsonException("Invalid RGB24 data.");
+                }
+                return rgb.Length / 4;
+            }
+
+            private static bool ValidZone(DriverZone zone, bool geometry, ref int total) =>
+                zone is not null && ValidId(zone.ZoneId) && zone.LedCount is >= 1 and <= MaxLeds
+                && (total += zone.LedCount) <= MaxLeds
+                && (zone.Leds is null || (geometry && ValidLeds(zone.Leds, zone.LedCount)));
 
             private static bool ValidLeds(IReadOnlyList<DriverLed> leds, int count)
             {

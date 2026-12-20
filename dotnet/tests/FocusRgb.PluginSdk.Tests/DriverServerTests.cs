@@ -23,7 +23,7 @@ namespace FocusRgb.PluginSdk.Tests
         private static string FrameRequest(string parameters) =>
             $$"""{"jsonrpc":"2.0","id":3,"method":"driver/frame","params":{{parameters}} }""";
 
-        private static async Task<JsonElement[]> RunDriverAsync(DriverPlugin plugin, params string[] requests)
+        private static async Task<JsonElement[]> RunDriverAsync(IFocusRgbPlugin plugin, params string[] requests)
         {
             using var input = new StringReader(string.Join("\r\n", requests));
             using var output = new StringWriter();
@@ -42,6 +42,9 @@ namespace FocusRgb.PluginSdk.Tests
         [InlineData("1.5", "1.5")]
         [InlineData("1.6", "1.5")]
         [InlineData("1.6", "1.6")]
+        [InlineData("1.7", "1.5")]
+        [InlineData("1.7", "1.6")]
+        [InlineData("1.7", "1.7")]
         public async Task RunAsync_DispatchesDriverLifecycle_WhenNegotiated(string host, string version)
         {
             var plugin = new DriverPlugin { Notify = true, Version = version };
@@ -67,16 +70,18 @@ namespace FocusRgb.PluginSdk.Tests
             Assert.Equal(-32603, Error(Assert.Single(await RunDriverAsync(plugin, InitializeRequest("1.5")))));
         }
 
-        [Fact]
-        public async Task RunAsync_PreservesLedOrder_WhenGeometryIsNegotiated()
+        [Theory]
+        [InlineData("1.6")]
+        [InlineData("1.7")]
+        public async Task RunAsync_PreservesLedOrder_WhenGeometryIsNegotiated(string version)
         {
             var label = string.Concat(Enumerable.Repeat("\U0001F600", 128));
             var plugin = new DriverPlugin
             {
-                Version = "1.6", LedCount = 2,
+                Version = version, LedCount = 2,
                 Leds = [new("z._:-", 1, 0, label), new("a", 0, 0.5)]
             };
-            var replies = await RunDriverAsync(plugin, InitializeRequest("1.6"), ListDevices, Frame(), Frame("AAAA/wAA", 2));
+            var replies = await RunDriverAsync(plugin, InitializeRequest(version), ListDevices, Frame(), Frame("AAAA/wAA", 2));
             var leds = replies[1].GetProperty("result").GetProperty("devices")[0].GetProperty("zones")[0].GetProperty("leds");
             Assert.Equal(plugin.Leds, leds.Deserialize<DriverLed[]>(PluginJson.Options));
             Assert.False(leds[1].TryGetProperty("label", out _));
