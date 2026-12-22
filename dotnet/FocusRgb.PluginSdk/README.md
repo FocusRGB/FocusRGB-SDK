@@ -16,11 +16,11 @@ await PluginServer.RunAsync(
 
 Implement `IFocusRgbPlugin`, write protocol messages only through `PluginServer`, and keep logs on
 standard error. The language-neutral protocol and schemas are documented at
-<https://github.com/FocusRGB/FocusRGB/blob/spec-v1.7.0/sdk/spec/plugin-protocol.md>.
+<https://github.com/FocusRGB/FocusRGB/blob/spec-v1.8.0/sdk/spec/plugin-protocol.md>.
 `PluginServer` automatically reports `FocusRgb.PluginSdk`, `dotnet`, and its package version in
 the optional diagnostic SDK identity; plugin implementations do not set that field themselves.
 
-Protocol 1.7 accepts versions `1.0`, `1.1`, `1.2`, `1.4`, `1.5`, `1.6` and `1.7` during initialization. Version `1.3` is withdrawn.
+Protocol 1.8 accepts versions `1.0`, `1.1`, `1.2`, `1.4`, `1.5`, `1.6`, `1.7` and `1.8` during initialization. Version `1.3` is withdrawn.
 
 ## Deactivation
 
@@ -32,10 +32,14 @@ The host handles any required binding release first. Keep the plugin available f
 
 ## LED drivers
 
-Declare the `driver` manifest role and negotiate 1.5 through 1.7. Advertise `DriverCapabilities.Devices`
+Declare the `driver` manifest role and negotiate 1.5 through 1.8. Advertise `DriverCapabilities.Devices`
 and implement `ListDriverDevicesAsync`. Add `DriverCapabilities.Frames` for `WriteDriverFrameAsync`
 and `ReleaseDriverAsync`, and `DriverCapabilities.Status` for `IPluginHost.NotifyDriverStatusChangedAsync`.
 Use support `supported` or `unverified` for each enabled capability.
+
+A 1.8 manifest can set `displayName`. If your driver declares models in `devices`, validate
+`InitializeParameters.SelectedDeviceIds` against those models. Reject missing, empty, duplicate or
+undeclared IDs and only probe, activate and list selected models. Other plugins receive no selection.
 
 Return the version your driver supports in `InitializeAsync`, up to the host's offered version.
 For 1.5, omit `DriverZone.Leds`. With 1.6 or later, you can supply exactly `LedCount` entries in physical
@@ -55,7 +59,7 @@ and the risk of colors remaining active after a driver crash.
 
 ## Read-only device previews
 
-An `output` plugin on protocol 1.7 can advertise `PreviewCapabilities.Devices` with
+An `output` plugin on protocol 1.7 or 1.8 can advertise `PreviewCapabilities.Devices` with
 `supported` or `unverified`. Use `unsupported` to opt out. The host checks the role.
 Never register mirrored devices or use their opaque IDs for hardware control.
 

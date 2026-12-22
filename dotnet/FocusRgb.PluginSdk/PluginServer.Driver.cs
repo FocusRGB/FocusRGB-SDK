@@ -43,7 +43,9 @@ namespace FocusRgb.PluginSdk
                 {
                     if (capability.Id == PreviewCapabilities.Devices)
                     {
-                        if (hostVersion != "1.7" || result.ContractVersion != "1.7" || preview.HasValue
+                        if (result.ContractVersion is not ("1.7" or "1.8")
+                            || string.CompareOrdinal(result.ContractVersion, hostVersion) > 0
+                            || preview.HasValue
                             || capability.Support is not ("supported" or "unverified" or "unsupported"))
                         {
                             throw new JsonRpcDispatchException(-32603, "Invalid preview capability.");
@@ -57,7 +59,7 @@ namespace FocusRgb.PluginSdk
                         continue;
                     }
 
-                    if (result.ContractVersion is not ("1.5" or "1.6" or "1.7")
+                    if (result.ContractVersion is not ("1.5" or "1.6" or "1.7" or "1.8")
                         || string.CompareOrdinal(result.ContractVersion, hostVersion) > 0
                         || capability.Support is not ("supported" or "unverified" or "unsupported")
                         || !declared.TryAdd(capability.Id, capability.Support != "unsupported"))
@@ -71,7 +73,7 @@ namespace FocusRgb.PluginSdk
                     throw new JsonRpcDispatchException(-32603, "Driver capabilities require driver.devices.");
                 }
                 _preview = preview == true;
-                _geometry = result.ContractVersion is "1.6" or "1.7";
+                _geometry = result.ContractVersion is "1.6" or "1.7" or "1.8";
                 _devices = declared.GetValueOrDefault(DriverCapabilities.Devices);
                 _frames = declared.GetValueOrDefault(DriverCapabilities.Frames);
                 StatusEnabled = declared.GetValueOrDefault(DriverCapabilities.Status);
