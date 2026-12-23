@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace FocusRgb.Contracts
 {
-    /// <summary>Names the JSON-RPC methods in the stable 1.7 plugin protocol.</summary>
+    /// <summary>Names the JSON-RPC methods in the stable 1.8 plugin protocol.</summary>
     public static class PluginMethods
     {
         public const string Initialize = "initialize";
@@ -28,6 +28,8 @@ namespace FocusRgb.Contracts
     {
         public int SchemaVersion { get; init; }
         public string? Id { get; init; }
+        public string? DisplayName { get; init; }
+        public List<PluginManifestDevice>? Devices { get; init; }
         public string? Version { get; init; }
         public string? ContractVersion { get; init; }
         public string? EntryPoint { get; init; }
@@ -38,6 +40,16 @@ namespace FocusRgb.Contracts
         public List<string>? Resources { get; init; }
         public string? License { get; init; }
         public string? Source { get; init; }
+    }
+
+    /// <summary>Describes a supported driver model independently of physical device instances.</summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed class PluginManifestDevice
+    {
+        public required string Id { get; init; }
+        public required string DisplayName { get; init; }
+        public string? Type { get; init; }
+        public List<string>? Files { get; init; }
     }
 
     /// <summary>Identifies the host during the version handshake.</summary>
@@ -52,6 +64,9 @@ namespace FocusRgb.Contracts
     {
         public required string ContractVersion { get; init; }
         public required PluginHostInfo Host { get; init; }
+
+        /// <summary>Selected model IDs for 1.8 drivers declaring devices. The driver validates the selection.</summary>
+        public IReadOnlyList<string>? SelectedDeviceIds { get; init; }
     }
 
     /// <summary>Reports plugin identity, negotiated contract version, and declared capabilities.</summary>

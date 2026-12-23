@@ -36,6 +36,7 @@ namespace FocusRgb.PluginSdk.Tests
         }
 
         [Theory]
+        [InlineData("1.7", "1.8", "supported")]
         [InlineData("1.6", "1.7", "supported")]
         [InlineData("1.7", "1.6", "unsupported")]
         [InlineData("1.6", "1.6", "unverified")]
@@ -49,14 +50,17 @@ namespace FocusRgb.PluginSdk.Tests
         }
 
         [Theory]
+        [InlineData("supported", true, "1.8", "1.8")]
+        [InlineData("supported", true, "1.8", "1.7")]
         [InlineData("supported", true)]
         [InlineData("unverified", true)]
         [InlineData("unsupported", false)]
         [InlineData(null, false)]
-        public async Task RunAsync_DispatchesOnlyNegotiatedNotifications_WhenPreviewIsOffered(string? support, bool enabled)
+        public async Task RunAsync_DispatchesOnlyNegotiatedNotifications_WhenPreviewIsOffered(
+            string? support, bool enabled, string host = "1.7", string version = "1.7")
         {
-            var plugin = new PreviewPlugin(support: support);
-            var reply = Assert.Single(await RunDriverAsync(plugin, Part(Inventory), InitializeRequest("1.7"),
+            var plugin = new PreviewPlugin(version, support);
+            var reply = Assert.Single(await RunDriverAsync(plugin, Part(Inventory), InitializeRequest(host),
                 Mirror(), Part(Inventory), Mirror(), Clear));
             Assert.True(reply.TryGetProperty("result", out _));
             Assert.Equal(enabled ? ["running", "AQID", "clear"] : Array.Empty<string>(), plugin.Events);

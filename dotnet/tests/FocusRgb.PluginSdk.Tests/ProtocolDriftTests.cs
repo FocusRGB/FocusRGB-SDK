@@ -7,7 +7,7 @@ namespace FocusRgb.PluginSdk.Tests
     public sealed class ProtocolDriftTests
     {
         [Fact]
-        public void ContractVersion_MatchesPinnedProtocol() => Assert.Equal("1.7", ContractVersion.Current);
+        public void ContractVersion_MatchesPinnedProtocol() => Assert.Equal("1.8", ContractVersion.Current);
 
         [Fact]
         public void ProtocolSchema_UsesPinnedReleaseId()
@@ -15,7 +15,7 @@ namespace FocusRgb.PluginSdk.Tests
             using var schema = ReadSchema("plugin-protocol.schema.json");
 
             Assert.Equal(
-                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.7.0/sdk/spec/plugin-protocol.schema.json",
+                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.8.0/sdk/spec/plugin-protocol.schema.json",
                 schema.RootElement.GetProperty("$id").GetString());
         }
 
@@ -25,7 +25,7 @@ namespace FocusRgb.PluginSdk.Tests
             using var schema = ReadSchema("plugin-manifest.schema.json");
 
             Assert.Equal(
-                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.7.0/sdk/spec/plugin-manifest.schema.json",
+                "https://raw.githubusercontent.com/FocusRGB/FocusRGB/spec-v1.8.0/sdk/spec/plugin-manifest.schema.json",
                 schema.RootElement.GetProperty("$id").GetString());
         }
 
@@ -58,7 +58,7 @@ namespace FocusRgb.PluginSdk.Tests
             {
                 var versions = shape.GetProperty("properties").GetProperty("contractVersion").GetProperty("enum")
                     .EnumerateArray().Select(value => value.GetString()!).ToArray();
-                Assert.Equal(["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7"], versions);
+                Assert.Equal(["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"], versions);
                 Assert.All(versions, version => Assert.True(ContractVersion.IsSupported(version)));
             }
         }
@@ -174,6 +174,36 @@ namespace FocusRgb.PluginSdk.Tests
         }
 
         [Fact]
+        public void PluginManifest_ReadsModels_WhenDevicesAreDeclared()
+        {
+            const string json = """
+                {"displayName":"Example","devices":[
+                  {"id":"board","displayName":"Board","type":"Keyboard","files":["board.png"]},
+                  {"id":"mouse","displayName":"Mouse"}
+                ]}
+                """;
+            var manifest = JsonSerializer.Deserialize<PluginManifest>(json, PluginJson.Options)!;
+            Assert.Equal("Example", manifest.DisplayName);
+            Assert.Equal(2, manifest.Devices!.Count);
+            var board = manifest.Devices[0];
+            Assert.Equal("board", board.Id);
+            Assert.Equal("Board", board.DisplayName);
+            Assert.Equal("Keyboard", board.Type);
+            Assert.Equal(["board.png"], board.Files);
+            Assert.Null(manifest.Devices[1].Type);
+            Assert.Null(manifest.Devices[1].Files);
+        }
+
+        [Theory]
+        [InlineData("""{"devices":[{"id":"board","displayName":"Board","extra":true}]}""")]
+        [InlineData("""{"devices":[{"id":"board"}]}""")]
+        [InlineData("""{"devices":[{"displayName":"Board"}]}""")]
+        public void PluginManifest_RejectsDevice_WhenMembersAreUnknownOrMissing(string json)
+        {
+            Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<PluginManifest>(json, PluginJson.Options));
+        }
+
+        [Fact]
         public void GameCatalogSchema_RequiresUniqueExecutableFileNames()
         {
             using var schema = ReadSchema("plugin-protocol.schema.json");
@@ -205,7 +235,7 @@ namespace FocusRgb.PluginSdk.Tests
         {
             var specRoot = Environment.GetEnvironmentVariable("FOCUSRGB_SPEC_ROOT");
             Assert.False(string.IsNullOrWhiteSpace(specRoot),
-                "FOCUSRGB_SPEC_ROOT must point to a checkout of FocusRGB tag spec-v1.7.0.");
+                "FOCUSRGB_SPEC_ROOT must point to a checkout of FocusRGB tag spec-v1.8.0.");
             var path = Path.Combine(specRoot, "sdk", "spec", fileName);
             Assert.True(File.Exists(path), $"Pinned schema was not found at {path}.");
             return JsonDocument.Parse(File.ReadAllText(path));
