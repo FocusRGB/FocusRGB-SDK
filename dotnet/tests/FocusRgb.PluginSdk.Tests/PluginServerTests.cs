@@ -73,11 +73,11 @@ namespace FocusRgb.PluginSdk.Tests
             Assert.True(response.RootElement.TryGetProperty("result", out _));
         }
 
-        private static string InitializeRequest(string version) => JsonSerializer.Serialize(new
+        private static string InitializeRequest(string version, string[]? selectedDeviceIds = null) => JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0", id = 1, method = "initialize",
-            @params = new { contractVersion = version, host = new { name = "test", version = "1.0.0" } }
-        });
+            @params = new { contractVersion = version, host = new { name = "test", version = "1.0.0" }, selectedDeviceIds }
+        }, PluginJson.Options);
 
         [Theory]
         [InlineData("1.3", "1.4", -32602)]
@@ -105,6 +105,8 @@ namespace FocusRgb.PluginSdk.Tests
         [InlineData("1.5", "1.5")]
         [InlineData("1.6", "1.6")]
         [InlineData("1.7", "1.7")]
+        [InlineData("1.8", "1.7")]
+        [InlineData("1.8", "1.8")]
         public async Task RunAsync_AddsSdkIdentity_WhenVersionsAreSupported(string hostVersion, string pluginVersion)
         {
             var plugin = new InitializingPlugin(pluginVersion);
@@ -135,10 +137,20 @@ namespace FocusRgb.PluginSdk.Tests
                 Assert.Equal(expectedValue, actual.GetProperty(jsonName).GetRawText());
             }
 
+            Assert.Null(plugin.SelectedDeviceIds);
             var sdk = actual.GetProperty("sdk");
             Assert.Equal("FocusRgb.PluginSdk", sdk.GetProperty("name").GetString());
             Assert.Equal("dotnet", sdk.GetProperty("language").GetString());
-            Assert.Equal("1.7.0", sdk.GetProperty("version").GetString());
+            Assert.Equal("1.8.0", sdk.GetProperty("version").GetString());
+        }
+
+        [Fact]
+        public async Task RunAsync_ForwardsSelectedDeviceIds_WhenHostSelectsModels()
+        {
+            var plugin = new InitializingPlugin("1.8");
+            var reply = Assert.Single(await RunDriverAsync(plugin, InitializeRequest("1.8", ["board", "mouse"])));
+            Assert.True(reply.TryGetProperty("result", out _));
+            Assert.Equal(["board", "mouse"], plugin.SelectedDeviceIds);
         }
 
         [Fact]
@@ -286,7 +298,13 @@ namespace FocusRgb.PluginSdk.Tests
 
             public override Task<InitializeResult> InitializeAsync(
                 InitializeParameters parameters,
-                CancellationToken cancellationToken) => Task.FromResult(Result);
+                CancellationToken cancellationToken)
+            {
+                SelectedDeviceIds = parameters.SelectedDeviceIds;
+                return Task.FromResult(Result);
+            }
+
+            public IReadOnlyList<string>? SelectedDeviceIds { get; private set; }
         }
 
         private sealed class GameCatalogPlugin : StubPlugin

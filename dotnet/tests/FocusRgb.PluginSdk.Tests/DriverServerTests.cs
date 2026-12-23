@@ -45,6 +45,8 @@ namespace FocusRgb.PluginSdk.Tests
         [InlineData("1.7", "1.5")]
         [InlineData("1.7", "1.6")]
         [InlineData("1.7", "1.7")]
+        [InlineData("1.8", "1.7")]
+        [InlineData("1.8", "1.8")]
         public async Task RunAsync_DispatchesDriverLifecycle_WhenNegotiated(string host, string version)
         {
             var plugin = new DriverPlugin { Notify = true, Version = version };
@@ -63,16 +65,19 @@ namespace FocusRgb.PluginSdk.Tests
             Assert.Equal(["frame", "release", "shutdown"], plugin.Events);
         }
 
-        [Fact]
-        public async Task RunAsync_RejectsDriver_WhenVersionExceedsOffer()
+        [Theory]
+        [InlineData("1.5", "1.6")]
+        [InlineData("1.7", "1.8")]
+        public async Task RunAsync_RejectsDriver_WhenVersionExceedsOffer(string host, string version)
         {
-            var plugin = new DriverPlugin { Version = "1.6" };
-            Assert.Equal(-32603, Error(Assert.Single(await RunDriverAsync(plugin, InitializeRequest("1.5")))));
+            var plugin = new DriverPlugin { Version = version };
+            Assert.Equal(-32603, Error(Assert.Single(await RunDriverAsync(plugin, InitializeRequest(host)))));
         }
 
         [Theory]
         [InlineData("1.6")]
         [InlineData("1.7")]
+        [InlineData("1.8")]
         public async Task RunAsync_PreservesLedOrder_WhenGeometryIsNegotiated(string version)
         {
             var label = string.Concat(Enumerable.Repeat("\U0001F600", 128));
